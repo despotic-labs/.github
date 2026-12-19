@@ -6,7 +6,11 @@ on:
       title_pattern:
         description: Regex pattern for valid PR titles
         type: string
-        default: '^(feat|fix|chore|docs|refactor|test|ci|build|perf|style|revert)(\(.+\))?: .{1,72}$'
+        default: '^(feat|fix|chore|docs|refactor|test|ci|build|perf|style|revert)(\(.+\))?: .+$'
+      max_length:
+        description: Longest PR title, like commitlint's header-max-length (the squash commit's subject)
+        type: number
+        default: 100
 
 jobs:
   validate-title:
@@ -18,7 +22,14 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           TITLE_PATTERN: ${{ inputs.title_pattern }}
+          MAX_LENGTH: ${{ inputs.max_length }}
         run: |
+          if (( ${#PR_TITLE} > MAX_LENGTH )); then
+            echo "❌ PR title is ${#PR_TITLE} characters; at most $MAX_LENGTH allowed"
+            echo ""
+            echo "Title: $PR_TITLE"
+            exit 1
+          fi
           if [[ "$PR_TITLE" =~ $TITLE_PATTERN ]]; then
             echo "✅ PR title is valid: $PR_TITLE"
           else

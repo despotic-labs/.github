@@ -27,7 +27,7 @@ jobs:
 |----------|-------------|------------|
 | [`node-ci.yml`](.github/workflows/node-ci.yml) | Node.js CI (lint, typecheck, test, build) | `node_version`, `run_lint`, `run_build`, `runs_on` |
 | [`docker-build.yml`](.github/workflows/docker-build.yml) | Docker image build and optional push | `image_name`, `push`, `runs_on` |
-| [`pr-checks.yml`](.github/workflows/pr-checks.yml) | PR title validation (conventional commits) | `title_pattern` |
+| [`pr-checks.yml`](.github/workflows/pr-checks.yml) | PR title validation (conventional commits) | `title_pattern`, `max_length` |
 
 ## Composite Actions
 
