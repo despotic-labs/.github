@@ -21,5 +21,8 @@ jobs:
       - name: checkout-code
         uses: actions/checkout@v6
 
+      - name: test-plan
+        run: bash static-web/test/plan.sh
+
       - name: test-image
         run: bash static-web/test/image.sh
