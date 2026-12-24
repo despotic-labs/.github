@@ -24,5 +24,8 @@ jobs:
       - name: test-plan
         run: bash static-web/test/plan.sh
 
+      - name: test-order
+        run: bash static-web/test/order.sh
+
       - name: test-image
         run: bash static-web/test/image.sh
