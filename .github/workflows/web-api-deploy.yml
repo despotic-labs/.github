@@ -1,0 +1,183 @@
+name: Web and API Deploy
+
+# Builds a static Vite frontend and, optionally, its API from one commit, pushes
+# both to GHCR, then asks homelab-infra to move apps/<app>/values.yaml to the new
+# tag. ArgoCD rolls it out from there. Usage: docs/ci-conventions.md.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build (full SHA)
+        type: string
+        required: true
+      app:
+        description: Folder under apps/ in homelab-infra (default is the repo name)
+        type: string
+        default: ""
+      web_package:
+        description: pnpm package name of the frontend
+        type: string
+        required: true
+      web_dir:
+        description: Folder of the frontend; its build output is <web_dir>/dist
+        type: string
+        default: apps/web
+      api_dockerfile:
+        description: Path to the API's Dockerfile, built from the repo root (empty for a web-only app)
+        type: string
+        default: ""
+      promote:
+        description: Ask homelab-infra to deploy the new images
+        type: boolean
+        default: true
+    secrets:
+      HOMELAB_DISPATCH_TOKEN:
+        description: Token that can dispatch to homelab-infra (needed when promote is true)
+        required: false
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: default-ci
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.plan.outputs.images }}
+      cache: ${{ steps.plan.outputs.cache }}
+      app: ${{ steps.plan.outputs.app }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+
+    steps:
+      - name: checkout-deploy-flow
+        uses: actions/checkout@v6
+        with:
+          repository: Despotic-Labs/.github
+          ref: main
+
+      - name: plan-images
+        id: plan
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ inputs.ref }}
+          APP: ${{ inputs.app }}
+          API_DOCKERFILE: ${{ inputs.api_dockerfile }}
+        run: |
+          set -euo pipefail
+          bash static-web/plan.sh | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.image }})
+    # No Docker daemon on this pool: builds run on the shared in-cluster
+    # buildkitd (homelab-infra docs/buildkitd.md).
+    runs-on: image-build
+    timeout-minutes: 30
+    needs: plan
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      CACHE: type=s3,endpoint_url=http://garage.garage.svc:3900,use_path_style=true,region=garage,bucket=buildkit-cache,name=${{ needs.plan.outputs.cache }}-${{ matrix.image }}
+
+    steps:
+      - name: checkout-code
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: checkout-deploy-flow
+        if: matrix.image == 'web'
+        uses: actions/checkout@v6
+        with:
+          repository: Despotic-Labs/.github
+          ref: main
+          path: .deploy-flow
+
+      # checkout can only write inside the workspace, which is the build context.
+      - name: move-deploy-flow-out-of-context
+        if: matrix.image == 'web'
+        run: |
+          rm -rf "$RUNNER_TEMP/deploy-flow"
+          mv .deploy-flow "$RUNNER_TEMP/deploy-flow"
+
+      - name: login-to-registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: setup-buildx
+        uses: docker/setup-buildx-action@v4
+        with:
+          # The runners mount the client certificate at /certs.
+          driver: remote
+          endpoint: tcp://buildkitd.buildkit.svc:1234
+          driver-opts: cacert=/certs/ca.crt,cert=/certs/tls.crt,key=/certs/tls.key
+
+      - name: build-and-push-web
+        if: matrix.image == 'web'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ runner.temp }}/deploy-flow/static-web/Dockerfile
+          build-contexts: |
+            static-web=${{ runner.temp }}/deploy-flow/static-web
+          build-args: |
+            BASE_REGISTRY=registry.in.foestauf.dev/dockerhub-proxy
+            WEB_PACKAGE=${{ inputs.web_package }}
+            WEB_DIR=${{ inputs.web_dir }}
+            VITE_APP_VERSION=sha-${{ inputs.ref }}
+          push: true
+          tags: ${{ needs.plan.outputs.images }}/web:sha-${{ inputs.ref }}
+          cache-from: ${{ env.CACHE }}
+          # A full cache bucket must slow the build, not fail it.
+          cache-to: ${{ env.CACHE }},mode=max,ignore-error=true
+
+      - name: build-and-push-api
+        if: matrix.image == 'api'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ inputs.api_dockerfile }}
+          build-args: |
+            BASE_REGISTRY=registry.in.foestauf.dev/dockerhub-proxy
+            APP_VERSION=sha-${{ inputs.ref }}
+          push: true
+          tags: ${{ needs.plan.outputs.images }}/api:sha-${{ inputs.ref }}
+          cache-from: ${{ env.CACHE }}
+          cache-to: ${{ env.CACHE }},mode=max,ignore-error=true
+
+  # Runs only when every image was pushed, so the web and API tags always move
+  # together.
+  promote:
+    name: Promote to Homelab
+    runs-on: default-ci
+    timeout-minutes: 5
+    needs: [plan, build]
+    if: inputs.promote
+    permissions: {}
+
+    steps:
+      - name: dispatch-image-update
+        uses: actions/github-script@v9
+        env:
+          APP: ${{ needs.plan.outputs.app }}
+          IMAGE_TAG: sha-${{ inputs.ref }}
+        with:
+          github-token: ${{ secrets.HOMELAB_DISPATCH_TOKEN }}
+          script: |
+            // `apps` makes homelab-infra set every tag in apps/<app>/values.yaml.
+            await github.rest.repos.createDispatchEvent({
+              owner: 'foestauf',
+              repo: 'homelab-infra',
+              event_type: 'update-images',
+              client_payload: {
+                apps: [process.env.APP],
+                image_tag: process.env.IMAGE_TAG,
+              },
+            });
