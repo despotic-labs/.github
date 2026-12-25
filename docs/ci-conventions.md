@@ -66,10 +66,11 @@ on:
 concurrency:
   group: deploy
   cancel-in-progress: false
+  queue: max # never drop a waiting deploy
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
     permissions:
       contents: read
       packages: write
@@ -87,7 +88,8 @@ jobs:
 - The root `package.json` must pin pnpm in `packageManager`. The frontend's `build` script must write to `<web_dir>/dist`.
 - Add a `.dockerignore` covering `.git`, `**/node_modules` and `**/dist`.
 - `VITE_APP_VERSION` is set during the frontend build. Anything named `VITE_*` ends up in the public bundle, so never put a secret there.
-- The API's Dockerfile is built from the repo root with the build args `BASE_REGISTRY` (prefix for Docker Hub images) and `APP_VERSION`. It must serve its routes under `/api`.
+- The API's Dockerfile is built from the repo root with the build args `BASE_REGISTRY` (prefix for Docker Hub images) and `APP_VERSION`. It must serve its routes under `/api`. Compile the version into the program: homelab-infra's `generic-app` chart overrides the `APP_VERSION` environment variable.
+- A commit older than the deployed one is built but not promoted, so a late or re-run deploy can't replace a newer version. Roll back by reverting the tag commit in homelab-infra.
 - Set `promote: false` until `apps/<app>` exists in homelab-infra.
 
 ### PR Title Validation
