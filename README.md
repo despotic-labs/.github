@@ -28,7 +28,9 @@ jobs:
 | [`node-ci.yml`](.github/workflows/node-ci.yml) | Node.js CI (lint, typecheck, test, build) | `node_version`, `run_lint`, `run_build`, `runs_on` |
 | [`docker-build.yml`](.github/workflows/docker-build.yml) | Docker image build and optional push | `image_name`, `push`, `runs_on` |
 | [`pr-checks.yml`](.github/workflows/pr-checks.yml) | PR title validation (conventional commits) | `title_pattern`, `max_length` |
-| [`web-api-deploy.yml`](.github/workflows/web-api-deploy.yml) | Build a static Vite frontend and its API, then deploy both to the homelab | `ref`, `web_package`, `api_dockerfile`, `promote` |
+| [`static-site-deploy.yml`](.github/workflows/static-site-deploy.yml) | Build a static Vite frontend and publish it to its Garage bucket | `ref`, `web_package`, `rollback_to` |
+| [`api-deploy.yml`](.github/workflows/api-deploy.yml) | Build an API image, then deploy it to the homelab | `ref`, `api_dockerfile`, `promote` |
+| [`web-api-deploy.yml`](.github/workflows/web-api-deploy.yml) | Being removed: use the two above | `ref`, `web_package`, `api_dockerfile`, `promote` |
 
 ## Composite Actions
 
@@ -41,6 +43,8 @@ jobs:
 ```
 .github/workflows/     # reusable workflows
 actions/               # composite actions
+static-site/           # publish script (used by static-site-deploy)
+api-deploy/            # deploy scripts (used by api-deploy)
 static-web/            # standard image for static frontends (used by web-api-deploy)
 docs/                  # CI conventions and runner strategy
 profile/               # org profile (renders on github.com/despotic-labs)

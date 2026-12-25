@@ -1,0 +1,33 @@
+name: Deploy Flow Test
+
+on:
+  pull_request:
+    paths:
+      - static-site/**
+      - api-deploy/**
+      - .github/workflows/deploy-flow-test.yml
+      - .github/workflows/static-site-deploy.yml
+      - .github/workflows/api-deploy.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    # Public repo: never run pull requests on the self-hosted runners.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: checkout-code
+        uses: actions/checkout@v6
+
+      - name: test-api-plan
+        run: bash api-deploy/test/plan.sh
+
+      - name: test-api-order
+        run: bash api-deploy/test/order.sh
+
+      - name: test-static-site-publish
+        run: bash static-site/test/publish.sh
