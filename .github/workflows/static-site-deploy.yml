@@ -32,8 +32,59 @@ on:
         default: ""
 
 jobs:
+  # Separate from publish because this runs the app's code, npm packages included,
+  # and every step of a job with `id-token: write` can read the upload key.
+  build:
+    name: Build
+    if: inputs.rollback_to == ''
+    runs-on: default-ci
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: checkout-code
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      # Not actions/setup-node-pnpm: it runs corepack before setup-node, and on
+      # these runners Node isn't on the PATH until then. The pnpm version comes from
+      # package.json's packageManager.
+      - name: setup-pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: setup-node
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: pnpm
+
+      - name: install-dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: build
+        env:
+          WEB_PACKAGE: ${{ inputs.web_package }}
+          VITE_APP_VERSION: sha-${{ inputs.ref }}
+        # The trailing "..." builds the workspace packages it depends on first.
+        run: pnpm --filter "$WEB_PACKAGE..." build
+
+      - name: upload-build
+        uses: actions/upload-artifact@v7
+        with:
+          name: static-site-${{ inputs.site || github.event.repository.name }}
+          path: ${{ inputs.web_dir }}/dist
+          include-hidden-files: true # such as .well-known
+          if-no-files-found: error
+          overwrite: true # when the run is repeated
+          retention-days: 1
+
+  # Runs nothing from the app.
   publish:
     name: Publish
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.rollback_to != '')) }}
     # In-cluster: Garage's S3 API isn't reachable from outside.
     runs-on: default-ci
     timeout-minutes: 15
@@ -58,31 +109,12 @@ jobs:
           ref: main
           path: .deploy-flow
 
-      # Not actions/setup-node-pnpm: it runs corepack before setup-node, and on
-      # these runners Node isn't on the PATH until then. The pnpm version comes from
-      # package.json's packageManager.
-      - name: setup-pnpm
+      - name: download-build
         if: inputs.rollback_to == ''
-        uses: pnpm/action-setup@v6
-
-      - name: setup-node
-        if: inputs.rollback_to == ''
-        uses: actions/setup-node@v6
+        uses: actions/download-artifact@v8
         with:
-          node-version: ${{ inputs.node_version }}
-          cache: pnpm
-
-      - name: install-dependencies
-        if: inputs.rollback_to == ''
-        run: pnpm install --frozen-lockfile
-
-      - name: build
-        if: inputs.rollback_to == ''
-        env:
-          WEB_PACKAGE: ${{ inputs.web_package }}
-          VITE_APP_VERSION: sha-${{ inputs.ref }}
-        # The trailing "..." builds the workspace packages it depends on first.
-        run: pnpm --filter "$WEB_PACKAGE..." build
+          name: static-site-${{ inputs.site || github.event.repository.name }}
+          path: ${{ runner.temp }}/dist
 
       # homelab-infra's terraform/cluster-config/github-actions.tf lets only this
       # workflow, called from a despotic-labs repo's main, read the upload key.
@@ -109,7 +141,7 @@ jobs:
         id: publish
         env:
           COMMAND: ${{ inputs.rollback_to == '' && 'deploy' || 'rollback' }}
-          DIST: ${{ github.workspace }}/${{ inputs.web_dir }}/dist
+          DIST: ${{ runner.temp }}/dist
           S3_ENDPOINT: http://garage.garage.svc:3900
           AWS_ACCESS_KEY_ID: ${{ steps.key.outputs.id }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.key.outputs.secret }}
