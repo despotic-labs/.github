@@ -31,3 +31,6 @@ jobs:
 
       - name: test-static-site-publish
         run: bash static-site/test/publish.sh
+
+      - name: test-static-site-isolation
+        run: bash static-site/test/isolation.sh
