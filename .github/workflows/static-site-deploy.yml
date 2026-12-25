@@ -58,8 +58,9 @@ jobs:
           ref: main
           path: .deploy-flow
 
-      # Not actions/setup-node-pnpm: it needs corepack, which these runners lack.
-      # The pnpm version comes from package.json's packageManager.
+      # Not actions/setup-node-pnpm: it runs corepack before setup-node, and on
+      # these runners Node isn't on the PATH until then. The pnpm version comes from
+      # package.json's packageManager.
       - name: setup-pnpm
         if: inputs.rollback_to == ''
         uses: pnpm/action-setup@v6
