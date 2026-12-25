@@ -77,17 +77,16 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
     permissions:
       contents: read
+      id-token: write
     uses: Despotic-Labs/.github/.github/workflows/static-site-deploy.yml@main
     with:
       ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       web_package: "@my-app/web"
       rollback_to: ${{ inputs.rollback_frontend_to }}
-    secrets:
-      STATIC_SITES_S3_ACCESS_KEY_ID: ${{ secrets.STATIC_SITES_S3_ACCESS_KEY_ID }}
-      STATIC_SITES_S3_SECRET_ACCESS_KEY: ${{ secrets.STATIC_SITES_S3_SECRET_ACCESS_KEY }}
 ```
 
 - **New site:** first add its name to `infra/static-sites/values.yaml` and `terraform/cluster-config/static-sites.tf` in homelab-infra.
+- No secrets to set up. The workflow reads the upload key from OpenBao, which only accepts it from `main`; the caller must grant `id-token: write`, as above.
 - **Rollback:** run Deploy by hand with the full SHA of an earlier deploy. Nothing is rebuilt. The next push to `main` deploys as usual. Files outside `assets/`, such as a favicon, don't roll back.
 - An older commit never replaces a newer one, except through a rollback.
 - The frontend's `build` script must write to `<web_dir>/dist`, with content-hashed files in `assets/`, which browsers cache for a year. File names may only use letters, digits, `.`, `_` and `-`.
