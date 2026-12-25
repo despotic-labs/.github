@@ -69,7 +69,8 @@ export -f content_type put
 
 # Uploads the DIST-relative paths on stdin, 8 at a time.
 put_all() { # CACHE_CONTROL
-  CACHE_CONTROL=$1 xargs -P 8 -I '{}' bash -c 'put "$DIST/$1" "$1" "$CACHE_CONTROL"' _ '{}'
+  CACHE_CONTROL=$1 xargs -P 8 -I '{}' bash -c 'put "$DIST/$1" "$1" "$CACHE_CONTROL"' _ '{}' ||
+    die "upload failed; the live page is unchanged"
 }
 
 # Only a 404 means the object doesn't exist. Taking any other failure for that
