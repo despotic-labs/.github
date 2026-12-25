@@ -30,11 +30,6 @@ on:
         description: Full SHA of an earlier deploy to make live again, without building
         type: string
         default: ""
-    secrets:
-      STATIC_SITES_S3_ACCESS_KEY_ID:
-        required: true
-      STATIC_SITES_S3_SECRET_ACCESS_KEY:
-        required: true
 
 jobs:
   publish:
@@ -44,6 +39,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      id-token: write # logs in to OpenBao
     env:
       SITE: ${{ inputs.site || github.event.repository.name }}
       REF: ${{ inputs.rollback_to || inputs.ref }}
@@ -76,14 +72,35 @@ jobs:
         # The trailing "..." builds the workspace packages it depends on first.
         run: pnpm --filter "$WEB_PACKAGE..." build
 
+      # homelab-infra's terraform/cluster-config/github-actions.tf lets only this
+      # workflow, called from a despotic-labs repo's main, read the upload key.
+      - name: get-upload-key
+        id: key
+        env:
+          VAULT_ADDR: http://openbao.openbao.svc:8200
+        run: |
+          set -euo pipefail
+          jwt=$(curl -fsS --retry 3 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=openbao" | jq -er .value)
+          echo "::add-mask::$jwt"
+          token=$(jq -n --arg jwt "$jwt" '{role: "static-sites-publish", jwt: $jwt}' |
+            curl -fsS --retry 3 -d @- "$VAULT_ADDR/v1/auth/github-actions/login" | jq -er .auth.client_token)
+          echo "::add-mask::$token"
+          key=$(printf 'header = "X-Vault-Token: %s"\n' "$token" |
+            curl -fsS --retry 3 -K - "$VAULT_ADDR/v1/secret/data/static-sites-ci")
+          id=$(jq -er '.data.data["access-key-id"]' <<<"$key")
+          secret=$(jq -er '.data.data["secret-access-key"]' <<<"$key")
+          echo "::add-mask::$secret"
+          { echo "id=$id"; echo "secret=$secret"; } >>"$GITHUB_OUTPUT"
+
       - name: publish
         id: publish
         env:
           COMMAND: ${{ inputs.rollback_to == '' && 'deploy' || 'rollback' }}
           DIST: ${{ github.workspace }}/${{ inputs.web_dir }}/dist
           S3_ENDPOINT: http://garage.garage.svc:3900
-          AWS_ACCESS_KEY_ID: ${{ secrets.STATIC_SITES_S3_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.STATIC_SITES_S3_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ steps.key.outputs.id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.key.outputs.secret }}
         run: |
           set -euo pipefail
           site=$(tr '[:upper:]' '[:lower:]' <<<"$SITE")
