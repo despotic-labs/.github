@@ -1,0 +1,108 @@
+name: Static Site Deploy
+
+# Builds a static Vite frontend and uploads it to its Garage bucket; that makes it
+# live. homelab-infra's infra/static-sites caches and serves it. No image, tag
+# bump or pod. Usage: docs/ci-conventions.md.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build (full SHA)
+        type: string
+        required: true
+      site:
+        description: Bucket and host label, served at <site>.in.foestauf.dev (default is the repo name)
+        type: string
+        default: ""
+      web_package:
+        description: pnpm package name of the frontend
+        type: string
+        required: true
+      web_dir:
+        description: Folder of the frontend; its build output is <web_dir>/dist
+        type: string
+        default: apps/web
+      node_version:
+        description: Node.js version
+        type: string
+        default: "24"
+      rollback_to:
+        description: Full SHA of an earlier deploy to make live again, without building
+        type: string
+        default: ""
+    secrets:
+      STATIC_SITES_S3_ACCESS_KEY_ID:
+        required: true
+      STATIC_SITES_S3_SECRET_ACCESS_KEY:
+        required: true
+
+jobs:
+  publish:
+    name: Publish
+    # In-cluster: Garage's S3 API isn't reachable from outside.
+    runs-on: default-ci
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      SITE: ${{ inputs.site || github.event.repository.name }}
+      REF: ${{ inputs.rollback_to || inputs.ref }}
+
+    steps:
+      - name: checkout-code
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0 # publish.sh compares commits
+
+      - name: checkout-deploy-flow
+        uses: actions/checkout@v6
+        with:
+          repository: Despotic-Labs/.github
+          ref: main
+          path: .deploy-flow
+
+      - name: setup-node-pnpm
+        if: inputs.rollback_to == ''
+        uses: Despotic-Labs/.github/actions/setup-node-pnpm@main
+        with:
+          node_version: ${{ inputs.node_version }}
+
+      - name: build
+        if: inputs.rollback_to == ''
+        env:
+          WEB_PACKAGE: ${{ inputs.web_package }}
+          VITE_APP_VERSION: sha-${{ inputs.ref }}
+        # The trailing "..." builds the workspace packages it depends on first.
+        run: pnpm --filter "$WEB_PACKAGE..." build
+
+      - name: publish
+        id: publish
+        env:
+          COMMAND: ${{ inputs.rollback_to == '' && 'deploy' || 'rollback' }}
+          DIST: ${{ github.workspace }}/${{ inputs.web_dir }}/dist
+          S3_ENDPOINT: http://garage.garage.svc:3900
+          AWS_ACCESS_KEY_ID: ${{ secrets.STATIC_SITES_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.STATIC_SITES_S3_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          site=$(tr '[:upper:]' '[:lower:]' <<<"$SITE")
+          SITE=$site bash .deploy-flow/static-site/publish.sh "$COMMAND" | tee -a "$GITHUB_OUTPUT"
+
+      # Asks the cache directly, so it also works before the host is routed there.
+      - name: check-live
+        if: steps.publish.outputs.published == 'true'
+        run: |
+          set -euo pipefail
+          host=$(tr '[:upper:]' '[:lower:]' <<<"$SITE").in.foestauf.dev
+          live=
+          for _ in $(seq 30); do
+            live=$(curl -fsS --max-time 5 -H "Host: $host" http://static-sites.static-sites.svc/version.txt) || true
+            if [ "$live" = "$REF" ]; then
+              echo "$host serves $REF"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Published $REF, but the cache still serves '$live' for $host after a minute"
+          exit 1
