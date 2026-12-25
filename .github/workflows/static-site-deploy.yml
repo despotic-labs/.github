@@ -58,11 +58,22 @@ jobs:
           ref: main
           path: .deploy-flow
 
-      - name: setup-node-pnpm
+      # Not actions/setup-node-pnpm: it needs corepack, which these runners lack.
+      # The pnpm version comes from package.json's packageManager.
+      - name: setup-pnpm
         if: inputs.rollback_to == ''
-        uses: Despotic-Labs/.github/actions/setup-node-pnpm@main
+        uses: pnpm/action-setup@v6
+
+      - name: setup-node
+        if: inputs.rollback_to == ''
+        uses: actions/setup-node@v6
         with:
-          node_version: ${{ inputs.node_version }}
+          node-version: ${{ inputs.node_version }}
+          cache: pnpm
+
+      - name: install-dependencies
+        if: inputs.rollback_to == ''
+        run: pnpm install --frozen-lockfile
 
       - name: build
         if: inputs.rollback_to == ''
