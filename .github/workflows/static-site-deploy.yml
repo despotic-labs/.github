@@ -22,6 +22,14 @@ on:
         description: Folder of the frontend; its build output is <web_dir>/dist
         type: string
         default: apps/web
+      install_dir:
+        description: Folder with package.json and pnpm-lock.yaml, if not the repo root
+        type: string
+        default: "."
+      build_script:
+        description: package.json script that builds the frontend
+        type: string
+        default: build
       node_version:
         description: Node.js version
         type: string
@@ -53,22 +61,28 @@ jobs:
       # package.json's packageManager.
       - name: setup-pnpm
         uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ${{ inputs.install_dir }}/package.json
 
       - name: setup-node
         uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node_version }}
           cache: pnpm
+          cache-dependency-path: ${{ inputs.install_dir }}/pnpm-lock.yaml
 
       - name: install-dependencies
+        working-directory: ${{ inputs.install_dir }}
         run: pnpm install --frozen-lockfile
 
       - name: build
+        working-directory: ${{ inputs.install_dir }}
         env:
+          BUILD_SCRIPT: ${{ inputs.build_script }}
           WEB_PACKAGE: ${{ inputs.web_package }}
           VITE_APP_VERSION: sha-${{ inputs.ref }}
         # The trailing "..." builds the workspace packages it depends on first.
-        run: pnpm --filter "$WEB_PACKAGE..." build
+        run: pnpm --filter "$WEB_PACKAGE..." run "$BUILD_SCRIPT"
 
       - name: upload-build
         uses: actions/upload-artifact@v7

@@ -46,6 +46,7 @@ content_type() {
     *.woff) echo font/woff ;;
     *.ttf) echo font/ttf ;;
     *.txt) echo text/plain ;;
+    *.md) echo text/markdown ;;
     *.xml) echo application/xml ;;
     *.pdf) echo application/pdf ;;
     *.mp4) echo video/mp4 ;;
