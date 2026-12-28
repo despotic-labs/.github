@@ -89,9 +89,11 @@ jobs:
 - No secrets to set up. The workflow reads the upload key from OpenBao, which only accepts it from `main`; the caller must grant `id-token: write`, as above.
 - **Rollback:** run Deploy by hand with the full SHA of an earlier deploy. Nothing is rebuilt. The next push to `main` deploys as usual. Files outside `assets/`, such as a favicon, don't roll back.
 - An older commit never replaces a newer one, except through a rollback.
-- The frontend's `build` script must write to `<web_dir>/dist`, with content-hashed files in `assets/`, which browsers cache for a year. File names may only use letters, digits, `.`, `_` and `-`.
+- **pnpm project not at the repo root:** set `install_dir` to its folder. `web_dir` stays relative to the repo root.
+- **Different build script:** set `build_script`. It is `build` by default.
+- The build script must write to `<web_dir>/dist`, with content-hashed files in `assets/`, which browsers cache for a year. File names may only use letters, digits, `.`, `_` and `-`.
 - `VITE_APP_VERSION` is set during the build. Anything named `VITE_*` ends up in the public bundle, so never put a secret there.
-- The root `package.json` must pin pnpm in `packageManager`.
+- The `package.json` in `install_dir` must pin pnpm in `packageManager`.
 
 ### API Deploy
 
